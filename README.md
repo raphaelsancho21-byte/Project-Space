@@ -1,50 +1,33 @@
 # Project Space
 
-Simulador espacial 2D para navegador, com modo carreira, construção modular de foguetes e simulação baseada em física newtoniana.
+Simulador espacial 2D para navegador. Esta versão inclui uma primeira fatia jogável de carreira: painel da agência, montagem modular por peças, centro de lançamento com controles e telemetria, contratos, pesquisa e salvamento local.
 
-> Nome e identidade visual ainda provisórios.
+## Executar
 
-## Requisitos
-
-- Node.js 20 ou superior
-- npm
-
-## Executar localmente
+Requer Node.js 20+.
 
 ```bash
 npm install
 npm run dev
 ```
 
-## Verificações
+## Build
 
 ```bash
 npm run typecheck
 npm run build
 ```
 
-## Direção do projeto
+## Sistemas implementados nesta versão
 
-- Renderização 2D lateral com Canvas.
-- Carreira com economia, reputação, contratos e pesquisa.
-- Construção de foguetes por componentes.
-- Controle manual e assistência de voo opcional.
-- Simulação física em unidades SI.
-- Tempo pausável e acelerável.
-- Salvamento local com IndexedDB.
+- Carreira local persistida no navegador (localStorage).
+- Agência, fundos, reputação e lançamentos.
+- Construtor de foguetes com catálogo, clique/arrastar e soltar, custos e análise de massa/empuxo.
+- Centro de lançamento Canvas 2D, throttle, atitude, pausa, aceleração temporal e telemetria.
+- Modelo inicial de voo vertical com gravidade terrestre variável, massa consumida e arrasto atmosférico aproximado.
+- Contratos e árvore de pesquisa com custos e desbloqueios.
+- Layout responsivo para desktop e mobile.
 
-## Arquitetura
+## Limites conhecidos
 
-- `core/`: ciclo principal, estado, eventos e controle do tempo.
-- `physics/`: gravidade, integração numérica e forças.
-- `rocket/`: veículos, peças, propulsão e estágios.
-- `universe/`: corpos celestes e sistema solar.
-- `career/`: economia, contratos, pesquisa e reputação.
-- `simulation/`: voo, piloto automático e telemetria.
-- `rendering/`: Canvas, câmera e desenho do mundo.
-- `storage/`: persistência da carreira.
-- `interface/`: telas, componentes e estilos.
-
-## Princípios técnicos
-
-A simulação mantém unidades físicas separadas das coordenadas de tela. A renderização nunca altera o estado físico. O motor deverá evoluir para integração numérica com passo controlado, massa variável, gravitação e forças atmosféricas.
+Esta é uma primeira versão jogável, não uma simulação aeroespacial validada. A dinâmica de voo atual é deliberadamente simplificada: ainda não há integração orbital completa, aerodinâmica por componente, estágios funcionais, colisão com terreno detalhado, transferência interplanetária ou piloto automático orbital. Esses sistemas exigem validação e serão evoluídos sem apresentar aproximações como física real certificada.

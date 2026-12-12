@@ -1,98 +1,112 @@
 import "./styles.css";
-import { GameClock } from "./core/TimeController";
-import { formatGameTime } from "./core/format";
 
-const app = document.querySelector<HTMLDivElement>("#app");
-
-if (!app) {
-  throw new Error("Elemento raiz #app não encontrado.");
+type Screen = "dashboard" | "builder" | "launch" | "research" | "contracts";
+type PartKind = "capsule" | "tank" | "engine" | "separator" | "fin";
+type Part = { id: string; kind: PartKind; name: string; dry: number; fuel: number; thrust: number; height: number; cost: number; stage: number };
+type Save = { agency: string; funds: number; reputation: number; research: string[]; completed: string[]; rocket: Part[]; launches: number };
+const KEY = "project-space-career-v1";
+const catalog: Record<PartKind, Omit<Part,"id"|"stage">> = {
+  capsule: {kind:"capsule",name:"Cápsula Mercury",dry:1200,fuel:0,thrust:0,height:2.2,cost:12000},
+  tank: {kind:"tank",name:"Tanque pequeno",dry:450,fuel:2800,thrust:0,height:3.1,cost:4200},
+  engine: {kind:"engine",name:"Motor Kestrel",dry:850,fuel:0,thrust:72000,height:1.8,cost:9800},
+  separator: {kind:"separator",name:"Separador",dry:90,fuel:0,thrust:0,height:.35,cost:900},
+  fin: {kind:"fin",name:"Estabilizador",dry:110,fuel:0,thrust:0,height:.8,cost:700}
+};
+const initialRocket: Part[] = [
+  {...catalog.capsule,id:crypto.randomUUID(),stage:0},
+  {...catalog.tank,id:crypto.randomUUID(),stage:0},
+  {...catalog.engine,id:crypto.randomUUID(),stage:0}
+];
+const defaults = (): Save => ({agency:"Agência Orbital",funds:85000,reputation:0,research:[],completed:[],rocket:initialRocket,launches:0});
+let save: Save = load();
+function load(): Save { try { const raw=localStorage.getItem(KEY); return raw ? {...defaults(),...JSON.parse(raw)} : defaults(); } catch { return defaults(); } }
+function persist(): void { localStorage.setItem(KEY,JSON.stringify(save)); }
+function money(n:number): string { return new Intl.NumberFormat("pt-BR",{style:"currency",currency:"BRL",maximumFractionDigits:0}).format(n); }
+function totalMass(parts=save.rocket):number { return parts.reduce((a,p)=>a+p.dry+p.fuel,0); }
+function totalThrust(parts=save.rocket):number { return parts.reduce((a,p)=>a+p.thrust,0); }
+function el<T extends HTMLElement>(selector:string):T { const found=document.querySelector<T>(selector); if(!found) throw new Error("Elemento não encontrado: "+selector); return found; }
+const app=el<HTMLDivElement>("#app");
+let screen:Screen="dashboard";
+let launch: Flight | null=null;
+let selectedPart:string|null=null;
+let toastTimer=0;
+function toast(message:string):void { const node=el<HTMLDivElement>("#toast"); node.textContent=message; node.classList.add("show"); window.clearTimeout(toastTimer); toastTimer=window.setTimeout(()=>node.classList.remove("show"),2600); }
+function shell(content:string):void {
+ app.innerHTML=`<div class="app-shell"><aside class="sidebar"><a class="brand" href="#"><span class="brand-icon">P</span><span>PROJECT <b>SPACE</b></span></a><div class="side-label">PROGRAMA ESPACIAL</div><nav>
+ <button data-screen="dashboard" class="${screen==="dashboard"?"active":""}"><i>⌂</i> Visão geral</button>
+ <button data-screen="builder" class="${screen==="builder"?"active":""}"><i>▤</i> Montagem</button>
+ <button data-screen="launch" class="${screen==="launch"?"active":""}"><i>↗</i> Centro de lançamento</button>
+ <button data-screen="contracts" class="${screen==="contracts"?"active":""}"><i>◎</i> Contratos</button>
+ <button data-screen="research" class="${screen==="research"?"active":""}"><i>⌘</i> Pesquisa</button></nav><div class="sidebar-bottom"><div class="agency-avatar">✦</div><div><strong>${escapeHtml(save.agency)}</strong><small>AGÊNCIA · NÍVEL ${1+Math.floor(save.reputation/100)}</small></div></div></aside>
+ <main class="main"><header class="topbar"><div><span class="crumb">PROGRAMA /</span> <b>${screenTitle()}</b></div><div class="top-stats"><span>◈ <b>${money(save.funds)}</b></span><span>✧ <b>${save.reputation} REP</b></span><span class="online"><i></i> SISTEMA ONLINE</span></div></header><section class="content">${content}</section></main><div id="toast" class="toast"></div></div>`;
+ app.querySelectorAll<HTMLButtonElement>("[data-screen]").forEach(b=>b.addEventListener("click",()=>navigate(b.dataset.screen as Screen)));
 }
-
-const clock = new GameClock();
-let frame = 0;
-
-app.innerHTML = `
-  <main class="shell">
-    <header class="topbar">
-      <a class="brand" href="#" aria-label="Project Space início">
-        <span class="brand-mark">P</span>
-        <span>PROJECT <strong>SPACE</strong></span>
-      </a>
-      <span class="build-label">CAREER BUILD · 0.1.0</span>
-    </header>
-
-    <section class="welcome">
-      <div class="eyebrow"><span class="status-dot"></span> PROGRAMA ESPACIAL</div>
-      <h1>O espaço começa<br /><span>com um projeto.</span></h1>
-      <p class="intro">Construa foguetes, domine a órbita e leve sua agência além da Terra.</p>
-
-      <div class="dashboard">
-        <article class="panel career-panel">
-          <div class="panel-kicker">SUA AGÊNCIA</div>
-          <h2>Uma nova jornada</h2>
-          <p class="muted">Sua carreira está pronta para começar. Esta fundação já salva o estado local da sessão; criação de carreira e progressão serão implementadas na próxima etapa.</p>
-          <button id="new-career" class="primary-button" type="button">INICIAR PROGRAMA <span aria-hidden="true">↗</span></button>
-        </article>
-
-        <article class="panel status-panel">
-          <div class="panel-kicker">CENTRO DE CONTROLE</div>
-          <div class="stat-row"><span>Tempo de simulação</span><strong id="clock-value">T+00:00:00</strong></div>
-          <div class="stat-row"><span>Estado</span><strong id="clock-state">PAUSADO</strong></div>
-          <div class="stat-row"><span>Velocidade</span><strong id="clock-rate">1×</strong></div>
-          <div class="clock-controls">
-            <button id="pause-clock" class="secondary-button" type="button">PAUSAR</button>
-            <button id="speed-clock" class="secondary-button" type="button">ACELERAR 2×</button>
-          </div>
-        </article>
-      </div>
-    </section>
-
-    <footer><span>PROJECT SPACE</span><span>BUILDING THE FUTURE, ONE FLIGHT AT A TIME.</span></footer>
-  </main>
-`;
-
-const clockValue = document.querySelector<HTMLElement>("#clock-value")!;
-const clockState = document.querySelector<HTMLElement>("#clock-state")!;
-const clockRate = document.querySelector<HTMLElement>("#clock-rate")!;
-const pauseButton = document.querySelector<HTMLButtonElement>("#pause-clock")!;
-const speedButton = document.querySelector<HTMLButtonElement>("#speed-clock")!;
-
-function renderClock(): void {
-  clockValue.textContent = formatGameTime(clock.elapsedSeconds);
-  clockState.textContent = clock.paused ? "PAUSADO" : "EM EXECUÇÃO";
-  clockRate.textContent = `${clock.timeScale}×`;
-  pauseButton.textContent = clock.paused ? "RETOMAR" : "PAUSAR";
-  speedButton.textContent = `VELOCIDADE ${clock.timeScale === 1 ? "2×" : clock.timeScale === 2 ? "5×" : clock.timeScale === 5 ? "10×" : "1×"}`;
+function screenTitle():string { return ({dashboard:"Visão geral",builder:"Montagem de veículos",launch:"Centro de lançamento",contracts:"Contratos de missão",research:"Pesquisa e desenvolvimento"} as Record<Screen,string>)[screen]; }
+function escapeHtml(s:string):string { return s.replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]!)); }
+function navigate(next:Screen):void { screen=next; render(); }
+function render():void { if(screen==="dashboard") dashboard(); if(screen==="builder") builder(); if(screen==="launch") launchScreen(); if(screen==="contracts") contracts(); if(screen==="research") research(); }
+function dashboard():void {
+ shell(`<div class="page-head"><div><div class="eyebrow">CENTRO DE CONTROLE · TERRA</div><h1>Bom dia, comandante.</h1><p>O próximo passo da sua agência começa aqui.</p></div><button class="primary" id="quick-build">＋ NOVO VEÍCULO</button></div>
+ <div class="hero-card"><div class="hero-copy"><div class="eyebrow pale">STATUS DO PROGRAMA</div><h2>O espaço não espera.<br><em>Prepare sua próxima missão.</em></h2><p>Projete, teste e lance veículos para conquistar a órbita terrestre.</p><button class="light-button" id="hero-launch">ABRIR CENTRO DE LANÇAMENTO <span>↗</span></button></div><div class="hero-orbit"><div class="planet"></div><div class="orbit orbit-one"></div><div class="orbit orbit-two"></div><div class="hero-rocket">▲</div><span class="orbit-label">TERRA · 0 KM</span></div></div>
+ <div class="section-heading"><div><div class="eyebrow">INDICADORES</div><h3>Resumo da agência</h3></div><span class="muted">DADOS DA CARREIRA</span></div>
+ <div class="metric-grid"><article class="metric"><span>FUNDOS DISPONÍVEIS</span><strong>${money(save.funds)}</strong><small>Orçamento da agência</small></article><article class="metric"><span>REPUTAÇÃO</span><strong>${save.reputation} <small>REP</small></strong><small>Prestígio institucional</small></article><article class="metric"><span>LANÇAMENTOS</span><strong>${save.launches}</strong><small>Missões iniciadas</small></article><article class="metric"><span>TECNOLOGIAS</span><strong>${save.research.length}/4</strong><small>Descobertas concluídas</small></article></div>
+ <div class="lower-grid"><article class="panel"><div class="panel-title"><div><div class="eyebrow">VEÍCULO ATUAL</div><h3>Configuração do foguete</h3></div><button class="text-button" id="edit-rocket">EDITAR ↗</button></div><div class="rocket-summary"><div class="mini-rocket"><span class="mini-nose"></span><span class="mini-body"></span><span class="mini-engine"></span></div><div><strong>${save.rocket.length} componentes</strong><p>${(totalMass()/1000).toFixed(2)} t · ${(totalThrust()/1000).toFixed(0)} kN de empuxo</p><small>Empuxo/peso: ${(totalThrust()/(totalMass()*9.80665)).toFixed(2)} TWR</small></div></div></article><article class="panel"><div class="panel-title"><div><div class="eyebrow">PRÓXIMO OBJETIVO</div><h3>Órbita inicial</h3></div><span class="tag">DISPONÍVEL</span></div><p class="panel-desc">Alcance uma órbita estável ao redor da Terra e prove a capacidade do seu veículo.</p><div class="progress"><span style="width:${save.completed.includes("orbit")?100:0}%"></span></div><small class="muted">${save.completed.includes("orbit")?"CONCLUÍDO":"RECOMPENSA: R$ 18.000 + 80 REP"}</small></article></div>`);
+ el("#quick-build").onclick=()=>navigate("builder"); el("#edit-rocket").onclick=()=>navigate("builder"); el("#hero-launch").onclick=()=>navigate("launch");
 }
-
-pauseButton.addEventListener("click", () => {
-  clock.paused = !clock.paused;
-  renderClock();
-});
-
-speedButton.addEventListener("click", () => {
-  const rates = [1, 2, 5, 10];
-  const current = rates.indexOf(clock.timeScale);
-  clock.timeScale = rates[(current + 1) % rates.length]!;
-  renderClock();
-});
-
-document.querySelector<HTMLButtonElement>("#new-career")?.addEventListener("click", () => {
-  const button = document.querySelector<HTMLButtonElement>("#new-career");
-  if (button) {
-    button.textContent = "FUNDAÇÃO DA AGÊNCIA — PRÓXIMA ETAPA";
-    button.disabled = true;
-  }
-});
-
-let previous = performance.now();
-function loop(now: number): void {
-  const realDelta = Math.min((now - previous) / 1000, 0.1);
-  previous = now;
-  clock.advance(realDelta);
-  frame = requestAnimationFrame(loop);
+function builder():void {
+ const parts=save.rocket.slice().reverse();
+ shell(`<div class="page-head"><div><div class="eyebrow">VEHICLE ASSEMBLY BUILDING</div><h1>Montagem de veículos</h1><p>Monte seu foguete componente por componente. Arraste peças para a estrutura.</p></div><button class="primary" id="to-pad">IR PARA LANÇAMENTO ↗</button></div>
+ <div class="builder-layout"><aside class="panel parts-panel"><div class="eyebrow">INVENTÁRIO DE PEÇAS</div><h3>Componentes</h3><p class="panel-desc">Selecione ou arraste para adicionar.</p><div class="part-list">
+ ${(Object.keys(catalog) as PartKind[]).map(k=>{const p=catalog[k];return `<button class="part-card" draggable="true" data-part="${k}"><span class="part-icon ${k}">${partIcon(k)}</span><span><b>${p.name}</b><small>${p.dry.toLocaleString("pt-BR")} kg · ${money(p.cost)}</small></span><strong>＋</strong></button>`;}).join("")}</div><div class="inventory-note">PEÇAS PADRÃO · TECNOLOGIA TIER 1</div></aside>
+ <section class="panel assembly-panel"><div class="panel-title"><div><div class="eyebrow">VEÍCULO 01</div><h3>Foguete personalizado</h3></div><button class="text-button" id="clear-rocket">LIMPAR</button></div><div class="assembly-stage" id="drop-zone"><div class="assembly-grid"></div><div class="assembled-rocket">${parts.map(p=>partShape(p)).join("")}</div><div class="drop-hint">${save.rocket.length?"ARRASTE COMPONENTES PARA ADICIONAR":"SOLTE COMPONENTES AQUI"}</div></div><div class="assembly-footer"><span>ESCALA ESQUEMÁTICA · NÃO REPRESENTA DIMENSÕES REAIS</span><span>${save.rocket.length} PEÇAS</span></div></section>
+ <aside class="panel specs-panel"><div class="eyebrow">ANÁLISE DO VEÍCULO</div><h3>Especificações</h3><div class="spec"><span>Massa total</span><b>${(totalMass()/1000).toFixed(2)} t</b></div><div class="spec"><span>Empuxo máximo</span><b>${(totalThrust()/1000).toFixed(1)} kN</b></div><div class="spec"><span>Combustível</span><b>${(save.rocket.reduce((a,p)=>a+p.fuel,0)/1000).toFixed(2)} t</b></div><div class="spec"><span>Empuxo/peso</span><b class="${totalThrust()/(totalMass()*9.80665)>1?"good":"bad"}">${(totalThrust()/(totalMass()*9.80665)).toFixed(2)}</b></div><div class="warning-box">${totalThrust()/(totalMass()*9.80665)>1?"✓ Empuxo suficiente para decolagem.":"! Empuxo insuficiente. Adicione motores ou reduza a massa."}</div><div class="stage-list"><div class="eyebrow">SEQUÊNCIA DE ESTÁGIOS</div>${[...new Set(save.rocket.map(p=>p.stage))].sort((a,b)=>a-b).map(s=>`<div class="stage-row"><span>ESTÁGIO ${s+1}</span><b>${save.rocket.filter(p=>p.stage===s).length} componentes</b></div>`).join("")||'<small class="muted">Nenhum estágio</small>'}</div><button class="primary full" id="save-design">SALVAR PROJETO</button></aside></div>`);
+ app.querySelectorAll<HTMLElement>("[data-part]").forEach(card=>{card.addEventListener("click",()=>addPart(card.dataset.part as PartKind));card.addEventListener("dragstart",e=>e.dataTransfer?.setData("text/plain",card.dataset.part||""));});
+ const zone=el<HTMLDivElement>("#drop-zone"); zone.addEventListener("dragover",e=>{e.preventDefault();zone.classList.add("drag-over");});zone.addEventListener("dragleave",()=>zone.classList.remove("drag-over"));zone.addEventListener("drop",e=>{e.preventDefault();zone.classList.remove("drag-over");const kind=e.dataTransfer?.getData("text/plain") as PartKind;if(kind in catalog)addPart(kind);});
+ el("#clear-rocket").onclick=()=>{if(confirm("Remover todos os componentes?")){save.rocket=[];persist();builder();}};
+ el("#save-design").onclick=()=>{persist();toast("Projeto salvo na carreira.");};
+ el("#to-pad").onclick=()=>navigate("launch");
 }
-frame = requestAnimationFrame(loop);
-
-window.addEventListener("beforeunload", () => cancelAnimationFrame(frame));
-renderClock();
+function partIcon(k:PartKind):string{return ({capsule:"◒",tank:"▥",engine:"▽",separator:"⊞",fin:"◢"} as Record<PartKind,string>)[k];}
+function partShape(p:Part):string{return `<div class="rocket-part ${p.kind}"><span>${partIcon(p.kind)}</span></div>`;}
+function addPart(kind:PartKind):void {const p=catalog[kind];const cost=p.cost;if(save.funds<cost){toast("Fundos insuficientes.");return;}save.funds-=cost;save.rocket.push({...p,id:crypto.randomUUID(),stage:Math.max(0,...save.rocket.map(x=>x.stage))});persist();builder();toast(p.name+" adicionado.");}
+function contracts():void {
+ const items=[{id:"suborbital",name:"Voo de teste suborbital",desc:"Ultrapasse 20 km de altitude e recupere os dados de voo.",reward:6500,rep:25,req:"Alcance 20 km de altitude."},{id:"orbit",name:"Órbita terrestre",desc:"Coloque o veículo em órbita estável ao redor da Terra.",reward:18000,rep:80,req:"Órbita circular ou elíptica estável."},{id:"satellite",name:"Demonstração de carga útil",desc:"Leve uma carga experimental até a órbita baixa.",reward:24000,rep:100,req:"Desbloqueie tecnologia de satélites."}];
+ shell(`<div class="page-head"><div><div class="eyebrow">MISSION CONTROL</div><h1>Contratos de missão</h1><p>Financie o programa cumprindo objetivos para clientes institucionais.</p></div></div><div class="contract-grid">${items.map((m,i)=>{const done=save.completed.includes(m.id);const locked=i===2&&!save.research.includes("payload");return `<article class="panel contract-card"><div class="contract-top"><span class="tag">${locked?"BLOQUEADO":done?"CONCLUÍDO":"DISPONÍVEL"}</span><span class="contract-symbol">${["↗","◎","✦"][i]}</span></div><div class="eyebrow">CONTRATO 00${i+1}</div><h3>${m.name}</h3><p class="panel-desc">${m.desc}</p><div class="contract-reward"><span>RECOMPENSA</span><b>${money(m.reward)} <small>+ ${m.rep} REP</small></b></div><button class="${done||locked?"secondary-button":"primary"} full" data-contract="${m.id}" ${done||locked?"disabled":""}>${done?"MISSÃO CONCLUÍDA":locked?"REQUER PESQUISA":"ACEITAR CONTRATO"}</button></article>`;}).join("")}</div>`);
+ app.querySelectorAll<HTMLButtonElement>("[data-contract]").forEach(b=>b.addEventListener("click",()=>{const id=b.dataset.contract!;sessionStorage.setItem("active-contract",id);toast("Contrato aceito. Prepare seu veículo e realize o lançamento.");}));
+}
+function research():void {
+ const tech=[{id:"stability",name:"Controle de estabilidade",desc:"Desbloqueia assistência de atitude e estabilização automática.",cost:12000,rep:15},{id:"efficient",name:"Propulsão eficiente",desc:"Motores avançados com melhor impulso específico.",cost:18000,rep:25},{id:"payload",name:"Tecnologia de carga útil",desc:"Permite contratos de satélites e missões científicas.",cost:26000,rep:40},{id:"orbital",name:"Navegação orbital",desc:"Computador de bordo com assistência de inserção orbital.",cost:40000,rep:65}];
+ shell(`<div class="page-head"><div><div class="eyebrow">RESEARCH & DEVELOPMENT</div><h1>Pesquisa e desenvolvimento</h1><p>Invista em conhecimento para ampliar as capacidades da agência.</p></div><div class="research-budget"><small>ORÇAMENTO DISPONÍVEL</small><b>${money(save.funds)}</b></div></div><div class="research-grid">${tech.map((t,i)=>{const done=save.research.includes(t.id);return `<article class="panel tech-card"><div class="tech-number">0${i+1}</div><div class="eyebrow">TECNOLOGIA · TIER ${i<2?1:2}</div><h3>${t.name}</h3><p class="panel-desc">${t.desc}</p><div class="tech-cost"><span>CUSTO DE PESQUISA</span><b>${money(t.cost)}</b></div><button class="${done?"secondary-button":"primary"} full" data-tech="${t.id}" ${done?"disabled":""}>${done?"✓ PESQUISA CONCLUÍDA":"PESQUISAR"}</button></article>`;}).join("")}</div>`);
+ app.querySelectorAll<HTMLButtonElement>("[data-tech]").forEach(b=>b.addEventListener("click",()=>{const t=tech.find(x=>x.id===b.dataset.tech)!;if(save.funds<t.cost){toast("Fundos insuficientes.");return;}save.funds-=t.cost;save.research.push(t.id);save.reputation+=t.rep;persist();research();toast("Tecnologia desbloqueada: "+t.name);}));
+}
+class Flight {
+ canvas:HTMLCanvasElement;ctx:CanvasRenderingContext2D;raf=0;last=0;running=true;paused=false;scale=1;elapsed=0;altitude=0;velocity=0;horizontal=0;angle=0;fuel=0;mass=0;throttle=0;landed=false;failed=false;missionDone=false;contract:string|null=null;parts:Part[];message="SISTEMAS NOMINAIS";width=0;height=0;
+ constructor(canvas:HTMLCanvasElement){this.canvas=canvas;this.ctx=canvas.getContext("2d")!;this.parts=save.rocket.slice();this.fuel=this.parts.reduce((a,p)=>a+p.fuel,0);this.mass=totalMass(this.parts);this.contract=sessionStorage.getItem("active-contract");this.resize();window.addEventListener("resize",this.resize);this.raf=requestAnimationFrame(this.loop);}
+ resize=()=>{const dpr=Math.min(devicePixelRatio||1,2),r=this.canvas.getBoundingClientRect();this.width=r.width;this.height=r.height;this.canvas.width=r.width*dpr;this.canvas.height=r.height*dpr;this.ctx.setTransform(dpr,0,0,dpr,0,0);};
+ loop=(now:number)=>{const dt=Math.min((now-this.last)/1000,.04);this.last=now;if(this.running&&!this.paused&&!this.landed&&!this.failed)this.step(dt*this.scale);this.draw();this.updateHud();this.raf=requestAnimationFrame(this.loop);};
+ step(dt:number):void {const sub=Math.max(1,Math.ceil(dt/.01)),h=dt/sub;for(let i=0;i<sub;i++){const radius=6371000+this.altitude;const gravity=3.986004418e14/(radius*radius);const engine=this.parts.filter(p=>p.kind==="engine").reduce((a,p)=>a+p.thrust,0);const activeFuel=this.fuel>0?1:0;const thrust=engine*this.throttle*activeFuel;const burn=thrust/(300*9.80665)*h;this.fuel=Math.max(0,this.fuel-burn);this.mass=Math.max(1,this.parts.reduce((a,p)=>a+p.dry,0)+this.fuel);const vertical=thrust*Math.cos(this.angle)/this.mass-gravity;const lateral=thrust*Math.sin(this.angle)/this.mass;const drag=.5*1.225*Math.exp(-Math.max(0,this.altitude)/8500)*.0008*this.velocity*Math.abs(this.velocity)/this.mass;this.velocity+=(vertical-drag)*h;this.horizontal+=(lateral-.0002*this.horizontal*Math.abs(this.horizontal))*h;this.altitude+=this.velocity*h;this.elapsed+=h;if(this.altitude<=0){this.altitude=0;if(this.elapsed>1){this.landed=true;this.message=this.altitude===0&&this.velocity< -8?"IMPACTO — VEÍCULO PERDIDO":"VEÍCULO EM SOLO";if(this.velocity< -8)this.failed=true;else this.missionDone=true;this.throttle=0;}}if(this.altitude>500000)this.message="LIMITE DE SIMULAÇÃO ALCANÇADO";}}
+ draw():void {const c=this.ctx,w=this.width,h=this.height;c.clearRect(0,0,w,h);const sky=c.createLinearGradient(0,0,0,h);sky.addColorStop(0,"#07101e");sky.addColorStop(.7,"#132b43");sky.addColorStop(1,"#b1c6d1");c.fillStyle=sky;c.fillRect(0,0,w,h);for(let i=0;i<90;i++){const x=(i*127.7)%w,y=(i*71.3)%(h*.72);c.fillStyle="rgba(226,239,255,"+(.25+(i%5)*.12)+")";c.fillRect(x,y,i%9===0?2:1,i%9===0?2:1);}const horizon=h*.82-Math.min(this.altitude/18000,h*.72);c.fillStyle="#153d55";c.beginPath();c.arc(w*.5,horizon+Math.max(80,w*.22),Math.max(80,w*.22),Math.PI,0);c.fill();c.fillStyle="#275c66";c.fillRect(0,horizon,w,h-horizon);c.fillStyle="rgba(183,214,226,.28)";c.fillRect(0,horizon-4,w,8);const rx=w*.5+Math.sin(this.angle)*this.altitude*.0003,ry=Math.max(75,horizon-90-this.altitude*.018);c.save();c.translate(rx,ry);c.rotate(-this.angle);this.drawRocket(c);c.restore();c.fillStyle="#dce9f7";c.font="11px ui-monospace,monospace";c.fillText("TERRA · ATMOSFERA",18,h-22);}
+ drawRocket(c:CanvasRenderingContext2D):void {const scale=1.0;c.save();c.scale(scale,scale);c.fillStyle="#d7e0e9";c.beginPath();c.moveTo(0,-38);c.lineTo(11,-17);c.lineTo(11,24);c.lineTo(-11,24);c.lineTo(-11,-17);c.closePath();c.fill();c.fillStyle="#7799b8";c.fillRect(-8,-4,16,8);c.fillStyle="#182b3d";c.beginPath();c.arc(0,-15,5,0,Math.PI*2);c.fill();c.fillStyle="#e2a35f";c.fillRect(-6,24,12,7);if(this.throttle>0&&this.fuel>0){c.fillStyle="#ffb45c";c.beginPath();c.moveTo(-5,31);c.lineTo(0,48+Math.random()*10);c.lineTo(5,31);c.fill();}c.restore();}
+ updateHud():void {const set=(id:string,v:string)=>{const n=document.getElementById(id);if(n)n.textContent=v;};set("altitude",(this.altitude/1000).toFixed(2)+" km");set("velocity",this.velocity.toFixed(1)+" m/s");set("horizontal",this.horizontal.toFixed(1)+" m/s");set("fuel",this.fuel.toFixed(0)+" kg");set("mass",this.mass.toFixed(0)+" kg");set("mission-time","T+"+this.elapsed.toFixed(1)+" s");set("flight-message",this.message);const throttle=document.getElementById("throttle-value");if(throttle)throttle.textContent=Math.round(this.throttle*100)+"%";}
+ setThrottle(v:number):void {this.throttle=Math.max(0,Math.min(1,v));}
+ stop():void {this.running=false;cancelAnimationFrame(this.raf);window.removeEventListener("resize",this.resize);}
+}
+function launchScreen():void {
+ if(!save.rocket.some(p=>p.kind==="engine")||!save.rocket.some(p=>p.kind==="tank")){shell(`<div class="empty-state"><div class="empty-icon">⌁</div><h2>Seu veículo ainda não está pronto.</h2><p>Monte um foguete com tanque e motor antes de iniciar uma missão.</p><button class="primary" id="go-builder">ABRIR MONTAGEM ↗</button></div>`);el("#go-builder").onclick=()=>navigate("builder");return;}
+ shell(`<div class="page-head compact-head"><div><div class="eyebrow">FLIGHT OPERATIONS · KSC</div><h1>Centro de lançamento</h1><p>Plataforma 01 · Cabo Canaveral, Terra</p></div><div class="launch-actions"><button class="secondary-button" id="back-builder">EDITAR VEÍCULO</button><button class="primary" id="start-flight">INICIAR LANÇAMENTO</button></div></div><div class="flight-layout"><section class="flight-view"><canvas id="flight-canvas"></canvas><div class="flight-overlay"><span class="live-dot">● SIMULAÇÃO</span><span id="mission-time">T+0.0 s</span></div><div class="flight-readout"><div><small>ALTITUDE</small><b id="altitude">0.00 km</b></div><div><small>VELOCIDADE VERTICAL</small><b id="velocity">0.0 m/s</b></div><div><small>VELOCIDADE HORIZONTAL</small><b id="horizontal">0.0 m/s</b></div></div></section><aside class="panel telemetry-panel"><div class="eyebrow">FLIGHT TELEMETRY</div><h3>Telemetria</h3><div class="telemetry-line"><span>Massa atual</span><b id="mass">${totalMass()} kg</b></div><div class="telemetry-line"><span>Combustível</span><b id="fuel">${save.rocket.reduce((a,p)=>a+p.fuel,0)} kg</b></div><div class="telemetry-line"><span>Empuxo nominal</span><b>${(totalThrust()/1000).toFixed(1)} kN</b></div><div class="telemetry-line"><span>Throttle</span><b id="throttle-value">0%</b></div><div class="telemetry-line"><span>Estado</span><b id="flight-message">AGUARDANDO</b></div><div class="control-block"><div class="control-label"><span>ACELERADOR</span><b id="throttle-label">0%</b></div><input id="throttle" type="range" min="0" max="100" value="0"><div class="range-labels"><span>0%</span><span>100%</span></div></div><div class="control-block"><div class="control-label"><span>ATITUDE</span><b id="angle-label">0°</b></div><input id="angle" type="range" min="-45" max="45" value="0"><div class="range-labels"><span>-45°</span><span>+45°</span></div></div><div class="control-actions"><button class="secondary-button" id="pause-flight">PAUSAR</button><button class="secondary-button" id="speed-flight">TEMPO 1×</button><button class="secondary-button" id="reset-flight">REINICIAR</button></div><p class="control-hint">Use os controles deslizantes para ajustar aceleração e atitude. O piloto automático pode ser ativado pela assistência de voo.</p><label class="assist-toggle"><input id="assist" type="checkbox"> Assistência de atitude</label></aside></div>`);
+ launch=new Flight(el("#flight-canvas"));const f=launch;
+ el<HTMLInputElement>("#throttle").addEventListener("input",e=>{const n=Number((e.target as HTMLInputElement).value);f.setThrottle(n/100);el("#throttle-label").textContent=n+"%";});
+ el<HTMLInputElement>("#angle").addEventListener("input",e=>{f.angle=Number((e.target as HTMLInputElement).value)*Math.PI/180;el("#angle-label").textContent=(e.target as HTMLInputElement).value+"°";});
+ el<HTMLInputElement>("#assist").addEventListener("change",e=>{const on=(e.target as HTMLInputElement).checked;if(on){f.angle=0;el<HTMLInputElement>("#angle").value="0";toast("Assistência de atitude ativada.");}});
+ el("#start-flight").onclick=()=>{if(totalThrust()/(totalMass()*9.80665)<=1){toast("Empuxo insuficiente para decolar. Volte à montagem.");return;}f.paused=false;f.setThrottle(1);el("#throttle").setAttribute("value","100");el<HTMLInputElement>("#throttle").value="100";el("#throttle-label").textContent="100%";toast("Sequência de lançamento iniciada.");};
+ el("#pause-flight").onclick=()=>{f.paused=!f.paused;el("#pause-flight").textContent=f.paused?"RETOMAR":"PAUSAR";};
+ el("#speed-flight").onclick=()=>{f.scale=f.scale===1?2:f.scale===2?5:f.scale===5?10:1;el("#speed-flight").textContent="TEMPO "+f.scale+"×";};
+ el("#reset-flight").onclick=()=>{f.stop();launch=null;launchScreen();};
+ el("#back-builder").onclick=()=>{f.stop();launch=null;navigate("builder");};
+}
+function createAgency():void {const name=prompt("Nome da sua agência espacial:",save.agency);if(!name?.trim())return;save.agency=name.trim();persist();dashboard();}
+function boot():void {
+ render();
+ if(!localStorage.getItem(KEY)){const button=document.createElement("button");button.className="agency-create";button.textContent="CONFIGURAR AGÊNCIA";button.onclick=createAgency;app.appendChild(button);}
+}
+boot();
