@@ -28,7 +28,6 @@ function el<T extends HTMLElement>(selector:string):T { const found=document.que
 const app=el<HTMLDivElement>("#app");
 let screen:Screen="dashboard";
 let launch: Flight | null=null;
-let selectedPart:string|null=null;
 let toastTimer=0;
 function toast(message:string):void { const node=el<HTMLDivElement>("#toast"); node.textContent=message; node.classList.add("show"); window.clearTimeout(toastTimer); toastTimer=window.setTimeout(()=>node.classList.remove("show"),2600); }
 function shell(content:string):void {
